@@ -2,14 +2,18 @@
 
 import re
 import time
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 import httpx
+
+from hubspotctl.pagination import collect_pages
 
 BASE_URL = "https://api.hubapi.com"
 
 # Date-based HubSpot API version used in all endpoint paths
 API_VERSION = "2026-09"
+SEARCH_REQUEST_INTERVAL = 0.21
 
 DEFAULT_CONTACT_PROPERTIES = [
     "email",
@@ -105,10 +109,11 @@ class HubSpotAPIError(httpx.HTTPStatusError):
 
 
 class HubSpotClient:
-    """HTTP client for HubSpot CRM API v3."""
+    """HTTP client for HubSpot CRM."""
 
     def __init__(self, token: str) -> None:
         self.token = token
+        self._next_search_at = 0.0
         self._client = httpx.Client(
             timeout=30.0,
             headers={
@@ -126,7 +131,25 @@ class HubSpotClient:
     ) -> Any:
         """Make an authenticated request to HubSpot API."""
         url = f"{BASE_URL}{path}"
-        response = self._client.request(method, url, params=params, json=json)
+        search = method == "POST" and path.endswith("/search")
+        read_only = (
+            search
+            or method == "GET"
+            or (method == "POST" and path.endswith("/batch/read"))
+        )
+        for attempt in range(3 if read_only else 1):
+            if search:
+                delay = self._next_search_at - time.monotonic()
+                if delay > 0:
+                    time.sleep(delay)
+                self._next_search_at = time.monotonic() + SEARCH_REQUEST_INTERVAL
+            response = self._client.request(method, url, params=params, json=json)
+            if response.status_code != 429 or not read_only or attempt == 2:
+                break
+            delay = _rate_limit_delay(response, attempt)
+            if delay is None:
+                break
+            time.sleep(delay)
         try:
             response.raise_for_status()
         except httpx.HTTPStatusError as e:
@@ -166,6 +189,45 @@ class HubSpotClient:
     def get_me(self) -> dict:
         """Get account info to verify token."""
         return self.get(f"/account-info/{API_VERSION}/details")
+
+    def _search_records(
+        self,
+        object_type: str,
+        default_properties: list[str],
+        query: str | None,
+        filters: list[dict] | None,
+        properties: list[str] | None,
+        limit: int,
+        after: str | None,
+        or_filters: list[list[dict]] | None,
+        sort: dict[str, str] | None,
+    ) -> dict:
+        body: dict[str, Any] = {
+            "properties": list(dict.fromkeys(default_properties + (properties or []))),
+            "limit": limit,
+        }
+        if query:
+            body["query"] = query
+        filter_groups = [filters] if filters else []
+        filter_groups.extend(or_filters or [])
+        if filter_groups:
+            body["filterGroups"] = [{"filters": group} for group in filter_groups]
+        if sort:
+            body["sorts"] = [sort]
+        if after:
+            body["after"] = after
+        return self.post(f"/crm/objects/{API_VERSION}/{object_type}/search", json=body)
+
+    def _list_records(
+        self, path: str, page_size: int, limit: int | None = None
+    ) -> list[dict]:
+        def fetch_page(page_limit: int, after: str | None) -> dict:
+            params: dict[str, Any] = {"limit": page_limit}
+            if after is not None:
+                params["after"] = after
+            return self.get(path, params=params)
+
+        return collect_pages(fetch_page, page_size=page_size, limit=limit).results
 
     # Contacts
     def list_contacts(
@@ -227,20 +289,22 @@ class HubSpotClient:
         properties: list[str] | None = None,
         limit: int = 20,
         after: str | None = None,
+        *,
+        or_filters: list[list[dict]] | None = None,
+        sort: dict[str, str] | None = None,
     ) -> dict:
         """Search contacts."""
-        props = list(dict.fromkeys(DEFAULT_CONTACT_PROPERTIES + (properties or [])))
-        body: dict[str, Any] = {
-            "properties": props,
-            "limit": limit,
-        }
-        if query:
-            body["query"] = query
-        if filters:
-            body["filterGroups"] = [{"filters": filters}]
-        if after:
-            body["after"] = after
-        return self.post(f"/crm/objects/{API_VERSION}/contacts/search", json=body)
+        return self._search_records(
+            "contacts",
+            DEFAULT_CONTACT_PROPERTIES,
+            query,
+            filters,
+            properties,
+            limit,
+            after,
+            or_filters,
+            sort,
+        )
 
     # Deals
     def list_deals(
@@ -289,20 +353,22 @@ class HubSpotClient:
         properties: list[str] | None = None,
         limit: int = 20,
         after: str | None = None,
+        *,
+        or_filters: list[list[dict]] | None = None,
+        sort: dict[str, str] | None = None,
     ) -> dict:
         """Search deals."""
-        props = list(dict.fromkeys(DEFAULT_DEAL_PROPERTIES + (properties or [])))
-        body: dict[str, Any] = {
-            "properties": props,
-            "limit": limit,
-        }
-        if query:
-            body["query"] = query
-        if filters:
-            body["filterGroups"] = [{"filters": filters}]
-        if after:
-            body["after"] = after
-        return self.post(f"/crm/objects/{API_VERSION}/deals/search", json=body)
+        return self._search_records(
+            "deals",
+            DEFAULT_DEAL_PROPERTIES,
+            query,
+            filters,
+            properties,
+            limit,
+            after,
+            or_filters,
+            sort,
+        )
 
     # Companies
     def list_companies(
@@ -353,20 +419,22 @@ class HubSpotClient:
         properties: list[str] | None = None,
         limit: int = 20,
         after: str | None = None,
+        *,
+        or_filters: list[list[dict]] | None = None,
+        sort: dict[str, str] | None = None,
     ) -> dict:
         """Search companies."""
-        props = list(dict.fromkeys(DEFAULT_COMPANY_PROPERTIES + (properties or [])))
-        body: dict[str, Any] = {
-            "properties": props,
-            "limit": limit,
-        }
-        if query:
-            body["query"] = query
-        if filters:
-            body["filterGroups"] = [{"filters": filters}]
-        if after:
-            body["after"] = after
-        return self.post(f"/crm/objects/{API_VERSION}/companies/search", json=body)
+        return self._search_records(
+            "companies",
+            DEFAULT_COMPANY_PROPERTIES,
+            query,
+            filters,
+            properties,
+            limit,
+            after,
+            or_filters,
+            sort,
+        )
 
     # Properties
     def list_properties(self, object_type: str) -> list[dict]:
@@ -390,10 +458,11 @@ class HubSpotClient:
         return result.get("results", [])
 
     # Owners
-    def list_owners(self, limit: int = 100) -> list[dict]:
+    def list_owners(self, limit: int | None = None) -> list[dict]:
         """List owners (users)."""
-        result = self.get(f"/crm/owners/{API_VERSION}", params={"limit": limit})
-        return result.get("results", [])
+        return self._list_records(
+            f"/crm/owners/{API_VERSION}", page_size=100, limit=limit
+        )
 
     # Notes
     def create_note(self, body: str) -> dict:
@@ -422,20 +491,12 @@ class HubSpotClient:
 
     def list_notes(self, object_type: str, object_id: str) -> list[dict]:
         """List notes associated with a CRM object."""
-        result = self.get(
-            f"/crm/objects/{API_VERSION}/{object_type}/{object_id}/associations/notes",
+        associations = self.list_associations(object_type, object_id, "notes")
+        return self.batch_read(
+            "notes",
+            [str(record["toObjectId"]) for record in associations],
+            ["hs_note_body", "hs_timestamp"],
         )
-        note_ids = [r["toObjectId"] for r in result.get("results", [])]
-        if not note_ids:
-            return []
-        batch = self.post(
-            f"/crm/objects/{API_VERSION}/notes/batch/read",
-            json={
-                "inputs": [{"id": nid} for nid in note_ids],
-                "properties": ["hs_note_body", "hs_timestamp"],
-            },
-        )
-        return batch.get("results", [])
 
     def delete_note(self, note_id: str) -> None:
         """Delete a note."""
@@ -468,32 +529,12 @@ class HubSpotClient:
 
     def list_emails(self, object_type: str, object_id: str) -> list[dict]:
         """List emails associated with a CRM object, newest first."""
-        email_ids: list[str] = []
-        params: dict[str, Any] = {"limit": 500}
-        while True:
-            result = self.get(
-                f"/crm/objects/{API_VERSION}/{object_type}/{object_id}"
-                "/associations/emails",
-                params=params,
-            )
-            email_ids.extend(str(r["toObjectId"]) for r in result.get("results", []))
-            after = result.get("paging", {}).get("next", {}).get("after")
-            if not after:
-                break
-            params["after"] = after
-        if not email_ids:
-            return []
-        emails: list[dict] = []
-        for start in range(0, len(email_ids), 100):
-            batch = self.post(
-                f"/crm/objects/{API_VERSION}/emails/batch/read",
-                json={
-                    "inputs": [{"id": eid} for eid in email_ids[start : start + 100]],
-                    "properties": EMAIL_PROPERTIES,
-                    "propertiesWithHistory": [],
-                },
-            )
-            emails.extend(batch.get("results", []))
+        associations = self.list_associations(object_type, object_id, "emails")
+        emails = self.batch_read(
+            "emails",
+            [str(record["toObjectId"]) for record in associations],
+            EMAIL_PROPERTIES,
+        )
         emails.sort(
             key=lambda e: e.get("properties", {}).get("hs_timestamp") or "",
             reverse=True,
@@ -564,10 +605,10 @@ class HubSpotClient:
         self, object_type: str, object_id: str, to_object_type: str
     ) -> list[dict]:
         """List objects of to_object_type associated with a CRM object (v4)."""
-        result = self.get(
+        return self._list_records(
             f"/crm/objects/{API_VERSION}/{object_type}/{object_id}/associations/{to_object_type}",
+            page_size=500,
         )
-        return result.get("results", [])
 
     def merge(self, object_type: str, primary_id: str, merge_id: str) -> dict:
         """Merge two records of the same type into one.
@@ -596,12 +637,38 @@ class HubSpotClient:
         results: list[dict] = []
         for start in range(0, len(object_ids), 100):
             chunk = object_ids[start : start + 100]
-            body: dict[str, Any] = {"inputs": [{"id": str(i)} for i in chunk]}
-            if properties:
-                body["properties"] = properties
+            body: dict[str, Any] = {
+                "inputs": [{"id": str(i)} for i in chunk],
+                "properties": properties or [],
+                "propertiesWithHistory": [],
+            }
             result = self.post(
                 f"/crm/objects/{API_VERSION}/{object_type}/batch/read",
                 json=body,
             )
             results.extend(result.get("results", []))
         return results
+
+
+def _rate_limit_delay(response: httpx.Response, attempt: int) -> float | None:
+    """Return a short retry delay, or None for a long or daily throttle."""
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
+    if isinstance(body, dict) and body.get("policyName") == "DAILY":
+        return None
+
+    retry_after = response.headers.get("Retry-After")
+    if retry_after is None:
+        return float(2**attempt)
+    try:
+        delay = float(retry_after)
+    except ValueError:
+        try:
+            delay = max(
+                0.0, parsedate_to_datetime(retry_after).timestamp() - time.time()
+            )
+        except (ValueError, OverflowError):
+            return float(2**attempt)
+    return delay if 0 <= delay <= 30 else None

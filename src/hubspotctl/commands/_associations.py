@@ -5,6 +5,8 @@ helpers operate on the plural object-type names used by the HubSpot v4 API
 (``deals``, ``companies``, ``contacts``).
 """
 
+import click
+
 from hubspotctl.client import HubSpotClient
 from hubspotctl.output import OutputFormat, format_output, print_error, print_success
 
@@ -166,8 +168,7 @@ def show_associations(
                     }
                 )
     except Exception as e:
-        print_error(f"Failed to list associations: {e}")
-        return
+        raise click.ClickException(f"Failed to list associations: {e}") from e
 
     format_output(
         data,

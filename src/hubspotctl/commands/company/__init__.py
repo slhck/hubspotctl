@@ -1,5 +1,7 @@
 """Company commands."""
 
+from typing import Any
+
 import click
 
 from hubspotctl.cli import Context, pass_context
@@ -9,14 +11,14 @@ from hubspotctl.commands._associations import (
     show_labels,
 )
 from hubspotctl.commands._emails import register_email_commands
-from hubspotctl.commands._filters import parse_filters
 from hubspotctl.commands._merge import merge_records
 from hubspotctl.commands._properties import (
     print_missing_properties_hint,
     register_property_commands,
 )
 from hubspotctl.commands._notes import format_notes, NOTE_COLUMNS
-from hubspotctl.output import format_output, print_error, print_info, print_success
+from hubspotctl.commands._record_queries import record_query_options, show_records
+from hubspotctl.output import format_output, print_error, print_success
 
 
 def _format_company(c: dict, extra_properties: list[str] | None = None) -> dict:
@@ -69,68 +71,21 @@ def company() -> None:
 
 
 @company.command("list")
-@click.option("--limit", "-l", default=20, help="Number of results (max 100)")
-@click.option("--after", help="Pagination cursor")
-@click.option("--property", "-P", multiple=True, help="Additional properties to fetch")
-@click.option(
-    "--filter",
-    "-F",
-    "filters",
-    multiple=True,
-    help="Filter by property (e.g. -F industry=Technology). Operators: = != < > <= >= ~",
-)
+@record_query_options
 @pass_context
-def list_companies(
-    ctx: Context,
-    limit: int,
-    after: str | None,
-    property: tuple[str, ...],
-    filters: tuple[str, ...],
-) -> None:
+def list_companies(ctx: Context, **options: Any) -> None:
     """List companies."""
     client = ctx.ensure_client()
-
-    try:
-        props = list(property) if property else None
-        hubspot_filters = parse_filters(filters)
-        filter_props = [f["propertyName"] for f in hubspot_filters or []]
-        all_props = list(dict.fromkeys((props or []) + filter_props))
-        if hubspot_filters:
-            result = client.search_companies(
-                filters=hubspot_filters,
-                limit=limit,
-                after=after,
-                properties=all_props or None,
-            )
-        else:
-            result = client.list_companies(
-                limit=limit, after=after, properties=all_props or None
-            )
-    except Exception as e:
-        print_error(f"Failed to list companies: {e}")
-        return
-
-    companies = result.get("results", [])
-    extra = list(dict.fromkeys(list(property) + filter_props))
-    data = [_format_company(c, extra_properties=extra) for c in companies]
-
-    columns = list(COMPANY_COLUMNS)
-    for name in extra:
-        if not any(col[0] == name for col in columns):
-            columns.append((name, name))
-
-    format_output(
-        data,
-        ctx.format,
-        columns=columns,
+    show_records(
+        fmt=ctx.format,
+        list_page=client.list_companies,
+        search_page=client.search_companies,
+        format_record=_format_company,
+        columns=COMPANY_COLUMNS,
         title="Companies",
         template="{name} ({domain}) ({id})",
+        **options,
     )
-
-    paging = result.get("paging", {})
-    next_after = paging.get("next", {}).get("after")
-    if next_after:
-        print_info(f"More results available. Use --after {next_after}")
 
 
 @company.command("show")
@@ -160,71 +115,27 @@ def show_company(ctx: Context, company_id: str, property: tuple[str, ...]) -> No
 
 
 @company.command("search")
-@click.argument("query")
-@click.option("--limit", "-l", default=20, help="Number of results (max 200)")
-@click.option("--after", help="Pagination cursor")
-@click.option("--property", "-P", multiple=True, help="Additional properties to fetch")
-@click.option(
-    "--filter",
-    "-F",
-    "filters",
-    multiple=True,
-    help="Filter by property (e.g. -F industry=Technology). Operators: = != < > <= >= ~",
-)
+@click.argument("query", required=False)
+@record_query_options
 @pass_context
-def search_companies(
-    ctx: Context,
-    query: str,
-    limit: int,
-    after: str | None,
-    property: tuple[str, ...],
-    filters: tuple[str, ...],
-) -> None:
+def search_companies(ctx: Context, query: str | None, **options: Any) -> None:
     """Search companies by name, domain, etc.
 
-    QUERY is a free-text search across default searchable properties.
+    Omit QUERY to search using filters or sorting alone.
     """
     client = ctx.ensure_client()
-
-    try:
-        hubspot_filters = parse_filters(filters)
-        filter_props = [f["propertyName"] for f in hubspot_filters or []]
-        all_props = list(
-            dict.fromkeys((list(property) if property else []) + filter_props)
-        )
-        result = client.search_companies(
-            query=query,
-            filters=hubspot_filters,
-            limit=limit,
-            after=after,
-            properties=all_props or None,
-        )
-    except Exception as e:
-        print_error(f"Search failed: {e}")
-        return
-
-    companies = result.get("results", [])
-    extra = list(dict.fromkeys(list(property) + filter_props))
-    data = [_format_company(c, extra_properties=extra) for c in companies]
-
-    columns = list(COMPANY_COLUMNS)
-    for name in extra:
-        if not any(col[0] == name for col in columns):
-            columns.append((name, name))
-
-    format_output(
-        data,
-        ctx.format,
-        columns=columns,
-        title=f"Search: {query}",
+    show_records(
+        fmt=ctx.format,
+        list_page=client.list_companies,
+        search_page=client.search_companies,
+        format_record=_format_company,
+        columns=COMPANY_COLUMNS,
+        title="Companies",
         template="{name} ({domain}) ({id})",
+        query=query,
+        search=True,
+        **options,
     )
-
-    total = result.get("total", len(companies))
-    paging = result.get("paging", {})
-    next_after = paging.get("next", {}).get("after")
-    if next_after:
-        print_info(f"Showing {len(companies)} of {total}. Use --after {next_after}")
 
 
 @company.command("create")
@@ -483,8 +394,7 @@ def list_notes(ctx: Context, company_id: str) -> None:
     try:
         notes = client.list_notes("companies", company_id)
     except Exception as e:
-        print_error(f"Failed to list notes: {e}")
-        return
+        raise click.ClickException(f"Failed to list notes: {e}") from e
 
     data = format_notes(notes)
     format_output(

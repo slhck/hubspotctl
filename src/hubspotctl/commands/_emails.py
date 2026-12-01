@@ -232,8 +232,7 @@ def register_email_commands(group: click.Group, object_type: str) -> None:
         try:
             emails = client.list_emails(object_type, object_id)
         except Exception as e:
-            print_error(f"Failed to list emails: {e}")
-            return
+            raise click.ClickException(f"Failed to list emails: {e}") from e
 
         data = [format_email(e) for e in emails]
         format_output(

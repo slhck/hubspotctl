@@ -140,7 +140,7 @@ hubspotctl contact list -F last_touchpoint="MWC 2026"
 hubspotctl contact list -F last_touchpoint="MWC 2026" -F company=AVEQ
 
 # Filter with comparison operators
-hubspotctl deal list -F amount>=1000
+hubspotctl deal list -F 'amount>=1000'
 
 # Combine search with filters
 hubspotctl contact search "John" -F lifecyclestage=lead
@@ -179,9 +179,9 @@ Contact management commands.
 
 | Command | Description |
 |---------|-------------|
-| `contact list [--limit] [--after] [--property] [--filter]` | List contacts |
+| `contact list [OPTIONS]` | List contacts |
 | `contact show <contact_id> [--property]` | Show details of a contact (ID or email) |
-| `contact search <query> [--limit] [--after] [--property] [--filter]` | Search contacts by name, email, etc. |
+| `contact search [QUERY] [OPTIONS]` | Search contacts by name or email |
 | `contact create --email <email> [--firstname] [--lastname] [--phone] [--company] [--jobtitle] [--prop key=value]` | Create a new contact |
 | `contact update <contact_id> [--email] [--firstname] [--lastname] [--phone] [--company] [--jobtitle] [--prop key=value]` | Update a contact |
 | `contact delete <contact_id>` | Delete (archive) a contact |
@@ -204,9 +204,9 @@ Company management commands.
 
 | Command | Description |
 |---------|-------------|
-| `company list [--limit] [--after] [--property] [--filter]` | List companies |
+| `company list [OPTIONS]` | List companies |
 | `company show <company_id> [--property]` | Show details of a company |
-| `company search <query> [--limit] [--after] [--property] [--filter]` | Search companies by name, domain, etc. |
+| `company search [QUERY] [OPTIONS]` | Search companies by name or domain |
 | `company create --name <name> [--domain] [--industry] [--phone] [--owner] [--prop key=value]` | Create a new company |
 | `company update <company_id> [--name] [--domain] [--industry] [--phone] [--owner] [--prop key=value]` | Update a company |
 | `company delete <company_id>` | Delete (archive) a company |
@@ -229,9 +229,9 @@ Deal management commands.
 
 | Command | Description |
 |---------|-------------|
-| `deal list [--limit] [--after] [--property] [--filter]` | List deals |
+| `deal list [OPTIONS]` | List deals |
 | `deal show <deal_id> [--property]` | Show details of a deal |
-| `deal search <query> [--limit] [--after] [--property] [--filter]` | Search deals by name, etc. |
+| `deal search [QUERY] [OPTIONS]` | Search deals by name |
 | `deal create --name <name> --stage <stage> [--pipeline] [--amount] [--closedate] [--owner] [--prop key=value]` | Create a new deal |
 | `deal update <deal_id> [--name] [--stage] [--pipeline] [--amount] [--closedate] [--owner] [--prop key=value]` | Update a deal |
 | `deal delete <deal_id>` | Delete (archive) a deal |
@@ -249,6 +249,39 @@ Deal management commands.
 | `deal emails <deal_id>` | List emails logged on a deal, newest first |
 | `deal show-email <email_id>` | Show an email, including its body |
 | `deal delete-email <email_id>` | Delete a logged email |
+
+### Pagination and search
+
+`contact`, `company`, and `deal` list and search commands return up to 20
+records by default. Use `--limit` to set the total number of records or
+`--all` to fetch every page. When more records are available, the CLI prints a
+cursor to stderr. Pass it back with `--after` and the same query, filters, and
+sort order to resume. JSON and CSV keep their regular output formats.
+
+```bash
+hubspotctl -f json contact list --all
+hubspotctl company list --limit 250
+hubspotctl deal search --sort closedate:desc -F 'amount>=1000'
+hubspotctl deal search -F associations.company=301
+```
+
+Omit the search text to query by filters or sort order alone. Repeated
+`--filter` options form one AND group. Each `--or-filter` adds an
+alternative group. Separate the filters in that group with spaces and quote
+values that contain spaces.
+
+```bash
+hubspotctl deal search -F pipeline=default -F dealstage=closedwon \
+  --or-filter 'pipeline=partner dealname~"Annual renewal"'
+```
+
+Use `--sort PROPERTY` for ascending order or `--sort PROPERTY:desc` for
+descending order. Filtered or sorted lists use the Search API, which can return
+up to 10,000 results per query. When a search exceeds that cap, narrow it with
+filters. [HubSpot Search API](https://developers.hubspot.com/docs/api-reference/latest/crm/search-the-crm)
+
+Owners, notes, emails, and association listings follow all available pages
+automatically.
 
 ### Associations
 
@@ -332,7 +365,9 @@ Values must match exactly. Some options differ from their labels only in punctua
 
 HubSpot does not mark properties as required in their definitions. Your account may still require some when creating a record (for example `hs_legal_basis` on contacts when GDPR features are on). In that case the create command prints HubSpot's validation error, names the missing property, and points to `property` for its allowed values. All commands show the error message HubSpot returns, not only the HTTP status.
 
-You can filter results by property values using `--filter` / `-F` on `list` and `search` commands. Supported operators: `=`, `!=`, `<`, `>`, `<=`, `>=`, `~` (contains token). Multiple filters are combined with AND logic. Filter properties are automatically included in the output.
+Filter operators are `=`, `!=`, `<`, `>`, `<=`, `>=`, and `~` (contains token).
+Property filters add their fields to the output columns. See
+[Pagination and search](#pagination-and-search) for OR groups and association filters.
 
 **Contact properties** (default):
 
