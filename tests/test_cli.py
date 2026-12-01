@@ -562,10 +562,35 @@ class TestDealAssociationCommands:
 
 
 class TestAuthCommands:
+    def test_login_validates_entered_token(self, cli: Any) -> None:
+        runner, client, config = cli
+        client.get_me.return_value = {"portalId": 123}
+        with patch(
+            "hubspotctl.commands.auth.HubSpotClient", return_value=client
+        ) as client_factory:
+            result = runner.invoke(main, ["auth", "login"], input="new-key\n")
+
+        assert result.exit_code == 0
+        assert "new-key" not in result.output
+        assert "portal ID: 123" in result.output
+        client_factory.assert_called_once_with("new-key")
+        config.set_token.assert_called_once_with("new-key")
+
+    def test_login_does_not_save_rejected_token(self, cli: Any) -> None:
+        runner, client, config = cli
+        client.get_me.side_effect = RuntimeError("Rejected token")
+        with patch("hubspotctl.commands.auth.HubSpotClient", return_value=client):
+            result = runner.invoke(main, ["auth", "login", "--token", "bad-key"])
+
+        assert result.exit_code == 1
+        assert "Authentication failed" in result.output
+        config.set_token.assert_not_called()
+
     def test_status_not_configured(self, cli: Any) -> None:
         runner, _, config = cli
         config.is_configured.return_value = False
         result = runner.invoke(main, ["auth", "status"])
+        assert result.exit_code == 1
         assert "Not authenticated" in result.output
 
     def test_logout(self, cli: Any) -> None:

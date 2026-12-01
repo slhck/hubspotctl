@@ -21,4 +21,6 @@ Layered: CLI (Click) -> Context -> Client (httpx) / Config (keyring) / Output (R
 
 Commands live in `src/hubspotctl/commands/{auth,company,contact,deal}/`.
 
-HubSpot CRM API v3 base URL: `https://api.hubapi.com`. Auth via Bearer token (private app access token).
+The client uses the HubSpot API at `https://api.hubapi.com` with date-based
+version `2026-09`. Use a Service Key as the bearer token for new setups.
+See the [authentication guide](README.md#authentication).

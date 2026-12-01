@@ -28,54 +28,60 @@ pip install hubspotctl
 
 ### Authentication
 
-Before using the CLI, you need to authenticate with HubSpot by creating a Service Key (recommended) or a legacy private app.
+Use a HubSpot Service Key for each account you connect to. A Super Admin or a
+user with Developer tools access can create the key. [HubSpot Service Key guide](https://developers.hubspot.com/docs/apps/developer-platform/build-apps/authentication/account-service-keys)
 
-**Service Keys** (recommended): Go to Settings > Integrations > Service Keys (or Development > Keys > Service Keys) and create a key with the scopes listed below.
+1. In HubSpot, go to **Development > Keys > Service keys**. You can also find
+   the page under **Settings > Integrations > Service Keys**.
+2. Click **Create service key** and name it for its use, such as `hubspotctl`.
+   Click **Add new scope**, select the permissions you need, and click
+   **Update**. Click **Create** and confirm.
+3. Open the key, click **Show**, then **Copy**. Paste the key when
+   `hubspotctl auth login` prompts for it.
 
-**Legacy private apps**: Go to Settings > Integrations > Private Apps and create a private app with the scopes listed below. Note that HubSpot recommends Service Keys for new integrations.
+Choose scopes for the commands you use.
 
-Required scopes:
+- To list, show, or search contacts, companies, and deals, select the
+  corresponding read scopes from `crm.objects.contacts.read`,
+  `crm.objects.companies.read`, and `crm.objects.deals.read`.
+- Add the matching `.write` scopes if you change those records or their
+  associations.
+- For `deal owners`, add `crm.objects.owners.read`. For property definitions,
+  add the relevant schema read scope if needed (`crm.schemas.contacts.read`,
+  `crm.schemas.companies.read`, or `crm.schemas.deals.read`).
+- For activity commands, check the permissions for the records you link to
+  and the activity itself. HubSpot lists `crm.objects.notes.read` and
+  `crm.objects.emails.read` with matching write scopes. If HubSpot asks for
+  `sales-email-read` to access email bodies, add it for that use.
+  [Notes API](https://developers.hubspot.com/docs/api-reference/latest/crm/activities/notes/get-note)
+  and [Emails API](https://developers.hubspot.com/docs/api-reference/latest/crm/activities/emails/get-email).
+- Grant sensitive-data scopes only when you need to read fields protected by
+  those scopes.
 
-- `crm.objects.contacts.read`, `crm.objects.contacts.write`
-- `crm.objects.contacts.sensitive.read`, `crm.objects.contacts.highly_sensitive.read`
-- `crm.objects.companies.read`, `crm.objects.companies.write`
-- `crm.objects.companies.sensitive.read`, `crm.objects.companies.highly_sensitive.read`
-- `crm.objects.deals.read`, `crm.objects.deals.write`
-- `crm.objects.deals.sensitive.read`, `crm.objects.deals.highly_sensitive.read`
-- `crm.objects.owners.read`
-- `sales-email-read` (to read the content of logged emails)
-- `crm.schemas.contacts.read`, `crm.schemas.contacts.write`
-- `crm.schemas.companies.read`, `crm.schemas.companies.write`
-- `crm.schemas.deals.read`, `crm.schemas.deals.write`
-
-Copy your access token and run:
+Save the key to your system keychain and test a command covered by its scopes.
 
 ```bash
 hubspotctl auth login
-```
-
-Credentials are stored securely in your system keychain.
-
-Alternatively, provide the token through the environment:
-
-```bash
-HUBSPOT_ACCESS_TOKEN=your-token hubspotctl contact list
-```
-
-`HUBSPOT_ACCESS_TOKEN` takes precedence over tokens stored in the system
-keychain. It applies regardless of the selected profile.
-
-To check your authentication status:
-
-```bash
 hubspotctl auth status
+hubspotctl contact list --limit 1
 ```
 
-To remove stored credentials:
+Check that `auth status` reports the portal ID you intended to use. The contact
+example requires `crm.objects.contacts.read`. Test the equivalent read command
+for your key if it covers a different object.
 
-```bash
-hubspotctl auth logout
-```
+For CI or scheduled jobs, inject the key through your secret store as
+`HUBSPOT_ACCESS_TOKEN`. An exported `HUBSPOT_ACCESS_TOKEN` overrides the
+keychain for every profile. Unset it when testing a keychain credential.
+`hubspotctl auth logout` removes the selected profile's stored credential.
+
+To migrate an existing legacy private app, create a Service Key, replace the
+credential in each profile or job that uses the old token, and verify those
+commands before retiring the legacy app. HubSpot finished disabling new legacy
+private app creation on October 26, 2026, and announced end of support for
+existing legacy apps in September 2027.
+[Creation cutoff](https://developers.hubspot.com/changelog/legacy-private-app-creation-sunset)
+and [end of support](https://developers.hubspot.com/changelog/legacy-apis-and-legacy-apps-whats-going-unsupported-and-when).
 
 ### Basic Command Examples
 
@@ -292,7 +298,7 @@ hubspotctl deal add-email 201 --direction incoming --timestamp 2026-09-28T14:30 
   --body-file reply.txt
 ```
 
-`--timestamp` takes an ISO 8601 date or datetime; values without a time zone use local time. Use `--html` if the body is HTML. Reading email bodies requires the `sales-email-read` scope.
+`--timestamp` takes an ISO 8601 date or datetime. Values without a time zone use local time. Use `--html` if the body is HTML. See [Authentication](#authentication) for email access scopes.
 
 ### Merging records
 
