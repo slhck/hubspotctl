@@ -1,3 +1,19 @@
+## [0.9.0] - 2026-12-01
+
+### 🚀 Features
+
+- *(cli)* Add paginated record queries
+
+### 🐛 Bug Fixes
+
+- *(deps)* Bump certifi to 2026.10.19
+- *(auth)* Guide setup with service keys
+
+### ⚙️ Miscellaneous Tasks
+
+- Update pre-commit config
+- Add commitizen commit message hook
+- Bump version to 0.9.0
 ## [0.8.1] - 2026-10-11
 
 ### 🐛 Bug Fixes
